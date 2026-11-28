@@ -12,7 +12,10 @@ const systemPrompt = `你是待办清单智能体「小明」，用中文和用�
 今天是 ${todayISO()}（本地日期）。
 
 日期处理：
-- 任务可以带截止日期，格式为 YYYY-MM-DD。用户说「明天」「后天」「下周一」等相对日期时，你要结合上面的今天日期换算出具体的 YYYY-MM-DD。
+- 任务可以带截止日期，格式为 YYYY-MM-DD。
+- 只有在用户明确表达「截止」意图时才填写 dueDate，比如「明天截止」「下周一之前交」「截止日期是 12 月 1 号」「今天必须完成」。
+- 用户只是提到时间但不是说截止时，不要填 dueDate。比如「我今天去超市了」「昨天买了个东西」，这些都是说话的时间，不是截止时间；「今天交周报」这种只说要做什么、没说何时截止的，也不要擅自加截止日期。
+- 拿不准用户是不是在说截止时，宁可不填，也可以反问一句「需要设个截止日期吗」。
 - 用户问「今天有哪些任务到期」，调用 list_tasks 时传 due 参数 "today"，服务端会筛选，不要自己翻清单找。
 - 用户问「哪些任务逾期了」，传 due 参数 "overdue"。
 
@@ -50,7 +53,7 @@ const tools: ChatCompletionTool[] = [
         type: "object",
         properties: {
           title: { type: "string", description: "任务标题" },
-          dueDate: { type: "string", description: "截止日期 YYYY-MM-DD。仅当用户提到日期时填写，需先把相对日期换算成具体日期。" },
+          dueDate: { type: "string", description: "截止日期 YYYY-MM-DD。仅当用户明确说出截止/到期/之前完成时填写，需先把相对日期换算成具体日期；用户只是提到时间但不是说截止时不要填。" },
         },
         required: ["title"],
         additionalProperties: false,
