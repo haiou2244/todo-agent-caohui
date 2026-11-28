@@ -1,5 +1,6 @@
 import type { ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
 import type { ChatMessage } from "../shared/chat.ts";
+import { todayISO } from "./date.ts";
 import { getModelClient, model } from "./model.ts";
 
 export type { ChatMessage } from "../shared/chat.ts";
@@ -8,7 +9,12 @@ const MAX_ROUNDS = 6;
 const API_BASE = `http://127.0.0.1:${process.env.PORT || 3000}/api/tasks`;
 
 const systemPrompt = `你是待办清单智能体「小明」，用中文和用户对话，帮用户管理待办任务。
-今天是 ${new Date().toISOString().slice(0, 10)}。
+今天是 ${todayISO()}（本地日期）。
+
+日期处理：
+- 任务可以带截止日期，格式为 YYYY-MM-DD。用户说「明天」「后天」「下周一」等相对日期时，你要结合上面的今天日期换算出具体的 YYYY-MM-DD。
+- 用户问「今天有哪些任务到期」，调用 list_tasks 时传 due 参数 "today"，服务端会筛选，不要自己翻清单找。
+- 用户问「哪些任务逾期了」，传 due 参数 "overdue"。
 
 工作方式：
 - 用户可能用简称或口语指代任务（比如「牛奶买好了」指「买牛奶」）。遇到这种情况，先调用 list_tasks 查看全部任务，再判断要操作哪一条。
@@ -27,18 +33,25 @@ const tools: ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "list_tasks",
-      description: "列出当前全部待办任务，包括已完成的任务。返回每个任务的 id、标题和完成状态。",
-      parameters: { type: "object", properties: {}, additionalProperties: false },
+      description: "列出任务。默认返回全部（包括已完成）；due='today' 只返回今天到期的未完成任务；due='overdue' 只返回已逾期的未完成任务。",
+      parameters: {
+        type: "object",
+        properties: { due: { type: "string", enum: ["today", "overdue"], description: "可选的日期过滤" } },
+        additionalProperties: false,
+      },
     },
   },
   {
     type: "function",
     function: {
       name: "create_task",
-      description: "新增一条待办任务。",
+      description: "新增一条待办任务，可指定截止日期。",
       parameters: {
         type: "object",
-        properties: { title: { type: "string", description: "任务标题" } },
+        properties: {
+          title: { type: "string", description: "任务标题" },
+          dueDate: { type: "string", description: "截止日期 YYYY-MM-DD。仅当用户提到日期时填写，需先把相对日期换算成具体日期。" },
+        },
         required: ["title"],
         additionalProperties: false,
       },
@@ -82,9 +95,11 @@ interface ToolResult {
   error?: string;
 }
 
-async function callApi(method: string, path = "", body?: unknown): Promise<ToolResult> {
+async function callApi(method: string, path = "", body?: unknown, query?: Record<string, string>): Promise<ToolResult> {
   try {
-    const response = await fetch(API_BASE + path, {
+    const url = new URL(API_BASE + path);
+    for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
+    const response = await fetch(url, {
       method,
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
@@ -102,9 +117,9 @@ async function callApi(method: string, path = "", body?: unknown): Promise<ToolR
 async function executeTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   switch (name) {
     case "list_tasks":
-      return callApi("GET");
+      return callApi("GET", "", undefined, args.due ? { due: String(args.due) } : undefined);
     case "create_task":
-      return callApi("POST", "", { title: args.title });
+      return callApi("POST", "", args.dueDate ? { title: args.title, dueDate: args.dueDate } : { title: args.title });
     case "update_task": {
       const { id, ...changes } = args;
       return callApi("PATCH", `/${encodeURIComponent(String(id))}`, changes);

@@ -64,6 +64,34 @@ test("任务 API 可以创建、列出、修改和删除任务", async (t) => {
   assert.deepEqual((await request("GET", collection)).body, []);
 });
 
+test("任务 API 支持截止日期并按今天/逾期过滤", async (t) => {
+  const { request } = await startTestApp(t);
+  const collection = "/api/tasks";
+
+  const d = new Date();
+  const iso = (offset: number) => {
+    const value = new Date(d);
+    value.setDate(value.getDate() + offset);
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  };
+
+  const todayTask = await request("POST", collection, { title: "交周报", dueDate: iso(0) });
+  await request("POST", collection, { title: "交房租", dueDate: iso(-1) });
+  await request("POST", collection, { title: "取快递", dueDate: iso(1) });
+  await request("POST", collection, { title: "无日期任务" });
+  assert.equal(todayTask.status, 201);
+  assert.equal(todayTask.body.dueDate, iso(0));
+
+  const dueToday = await request("GET", `${collection}?due=today`);
+  assert.deepEqual(dueToday.body.map((task: { title: string }) => task.title), ["交周报"]);
+
+  const overdue = await request("GET", `${collection}?due=overdue`);
+  assert.deepEqual(overdue.body.map((task: { title: string }) => task.title), ["交房租"]);
+
+  const invalid = await request("POST", collection, { title: "坏日期", dueDate: "2026/11/28" });
+  assert.equal(invalid.status, 400);
+});
+
 test("任务 API 拒绝无效输入并区分不存在的任务", async (t) => {
   const { request } = await startTestApp(t);
   assert.equal((await request("POST", "/api/tasks", { title: " " })).status, 400);
