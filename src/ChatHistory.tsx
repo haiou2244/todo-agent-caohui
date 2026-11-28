@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ChatMessage } from "../shared/chat.ts";
 
-const examplePrompts = ["提醒我买牛奶", "看看我的待办"];
+const examplePrompts = ["记一下交周报，明天截止", "今天有哪些任务到期？"];
 
 interface ChatHistoryProps {
   messages: ChatMessage[];
@@ -21,7 +21,8 @@ export function ChatHistory({ messages, pending, onSelectPrompt }: ChatHistoryPr
         <section className="welcome">
           <img src="/logo.png" alt="" />
           <h1>小明智能体</h1>
-          <p>今天有什么待办？</p>
+          <p>你好，我是小明，你的待办小助手。</p>
+          <p>有什么新计划尽管告诉我，可以说任务内容和截止时间，比如「交周报，明天截止」。我帮你记着。</p>
           <div className="examples">
             {examplePrompts.map((prompt) => (
               <button key={prompt} onClick={() => onSelectPrompt(prompt)}>
