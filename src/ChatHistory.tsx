@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import type { ChatMessage } from "../shared/chat.ts";
-import { TaskPanel } from "./TaskPanel.tsx";
 
 const examplePrompts = ["记一下交周报，明天截止", "今天有哪些任务到期？"];
 
@@ -24,7 +23,6 @@ export function ChatHistory({ messages, pending, onSelectPrompt }: ChatHistoryPr
           <h1>小明智能体</h1>
           <p>你好，我是小明，你的待办小助手。</p>
           <p>有什么新计划尽管告诉我，可以说任务内容和截止时间，比如「交周报，明天截止」。我帮你记着。</p>
-          <TaskPanel />
           <div className="examples">
             {examplePrompts.map((prompt) => (
               <button key={prompt} onClick={() => onSelectPrompt(prompt)}>
