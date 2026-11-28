@@ -1,8 +1,153 @@
+import type { ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
 import type { ChatMessage } from "../shared/chat.ts";
+import { getModelClient, model } from "./model.ts";
 
 export type { ChatMessage } from "../shared/chat.ts";
 
-// 从这里开始实现智能体。messages 包含本轮对话历史，最后一条是最新的用户消息。
-export async function reply(_messages: ChatMessage[]): Promise<string> {
-  return "你好，欢迎使用小明智能体";
+const MAX_ROUNDS = 6;
+const API_BASE = `http://127.0.0.1:${process.env.PORT || 3000}/api/tasks`;
+
+const systemPrompt = `你是待办清单智能体「小明」，用中文和用户对话，帮用户管理待办任务。
+今天是 ${new Date().toISOString().slice(0, 10)}。
+
+工作方式：
+- 用户可能用简称或口语指代任务（比如「牛奶买好了」指「买牛奶」）。遇到这种情况，先调用 list_tasks 查看全部任务，再判断要操作哪一条。
+- 调用工具后，根据返回结果用自然、简洁的中文告诉用户结果。
+- 如果任务不存在或操作失败，如实告诉用户，不要编造。
+- 不要向用户暴露工具名、id、接口地址等技术细节。`;
+
+const tools: ChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: "list_tasks",
+      description: "列出当前全部待办任务，包括已完成的任务。返回每个任务的 id、标题和完成状态。",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "create_task",
+      description: "新增一条待办任务。",
+      parameters: {
+        type: "object",
+        properties: { title: { type: "string", description: "任务标题" } },
+        required: ["title"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_task",
+      description: "修改指定任务的标题或完成状态。id 需要先通过 list_tasks 获取。",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "任务 id" },
+          title: { type: "string", description: "新标题（可选）" },
+          done: { type: "boolean", description: "是否完成（可选）" },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_task",
+      description: "删除指定任务。id 需要先通过 list_tasks 获取。",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "任务 id" } },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+interface ToolResult {
+  ok: boolean;
+  data?: unknown;
+  error?: string;
+}
+
+async function callApi(method: string, path = "", body?: unknown): Promise<ToolResult> {
+  try {
+    const response = await fetch(API_BASE + path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, error: payload.error || `请求失败（${response.status}）` };
+    }
+    return { ok: true, data: response.status === 204 ? null : await response.json() };
+  } catch {
+    return { ok: false, error: "任务服务暂时不可用，请稍后再试。" };
+  }
+}
+
+async function executeTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  switch (name) {
+    case "list_tasks":
+      return callApi("GET");
+    case "create_task":
+      return callApi("POST", "", { title: args.title });
+    case "update_task": {
+      const { id, ...changes } = args;
+      return callApi("PATCH", `/${encodeURIComponent(String(id))}`, changes);
+    }
+    case "delete_task":
+      return callApi("DELETE", `/${encodeURIComponent(String(args.id))}`);
+    default:
+      return { ok: false, error: `未知操作：${name}` };
+  }
+}
+
+export async function reply(messages: ChatMessage[]): Promise<string> {
+  const client = getModelClient();
+  const conversation: ChatCompletionMessageParam[] = [
+    { role: "system", content: systemPrompt },
+    ...messages.map((message) => ({ role: message.role, content: message.content })),
+  ];
+
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const completion = await client.chat.completions.create({
+      model,
+      messages: conversation,
+      tools,
+      tool_choice: "auto",
+    });
+    const answer = completion.choices[0]?.message;
+    if (!answer) return "抱歉，这次没能生成回复，请再说一遍。";
+
+    if (!answer.tool_calls || answer.tool_calls.length === 0) {
+      return answer.content || "好的。";
+    }
+
+    conversation.push(answer);
+    for (const call of answer.tool_calls) {
+      if (!("function" in call)) continue;
+      let args: Record<string, unknown> = {};
+      try {
+        args = JSON.parse(call.function.arguments) as Record<string, unknown>;
+      } catch {
+        // 参数不是合法 JSON 时按空对象处理，交给工具返回错误提示。
+      }
+      const result = await executeTool(call.function.name, args);
+      conversation.push({
+        role: "tool",
+        tool_call_id: call.id,
+        content: JSON.stringify(result),
+      });
+    }
+  }
+
+  return "抱歉，这次操作有点复杂，请说得更简单一些再试一次。";
 }
